@@ -630,6 +630,10 @@ int sip_add_myvia (sip_ticket_t *ticket, int interface) {
    }
 
    sts = sip_calculate_branch_id(ticket, branch_id);
+   if (sts != STS_SUCCESS) {
+      ERROR("sip_add_myvia: sip_calculate_branch_id failed");
+      return STS_FAILURE;
+   }
 
    myaddr=utils_inet_ntoa(addr);
    if (ticket->protocol == PROTO_UDP) {
@@ -858,28 +862,28 @@ int  sip_calculate_branch_id (sip_ticket_t *ticket, char *id) {
     */
    via = osip_list_get (&(sip_msg->vias), 0);
    if (via == NULL) {
-      ERROR("have a SIP message without any via header");
-      return STS_FAILURE;
-   }
+      WARN("have a SIP message without any via header");
+   } else {
+      /* try to get the branch parameter from topmost via */
+      param=NULL;
+      osip_via_param_get_byname(via, "branch", &param);
+      if (param && param->gvalue) {
+         DEBUGC(DBCLASS_BABBLE, "looking for magic cookie [%s]",param->gvalue);
+         if (strncmp(param->gvalue, magic_cookie,
+                     strlen(magic_cookie))==0) {
+            /* calculate MD5 hash */
+            osip_MD5_CTX Md5Ctx;
+            HASH HA1;
 
-   param=NULL;
-   osip_via_param_get_byname(via, "branch", &param);
-   if (param && param->gvalue) {
-      DEBUGC(DBCLASS_BABBLE, "looking for magic cookie [%s]",param->gvalue);
-      if (strncmp(param->gvalue, magic_cookie,
-                  strlen(magic_cookie))==0) {
-         /* calculate MD5 hash */
-         osip_MD5_CTX Md5Ctx;
-         HASH HA1;
+            osip_MD5Init(&Md5Ctx);
+            osip_MD5Update(&Md5Ctx, (unsigned char*)param->gvalue,
+                           strlen(param->gvalue)); 
+            osip_MD5Final(HA1, &Md5Ctx);
+            CvtHex(HA1, hashstring);
 
-         osip_MD5Init(&Md5Ctx);
-         osip_MD5Update(&Md5Ctx, (unsigned char*)param->gvalue,
-                        strlen(param->gvalue)); 
-         osip_MD5Final(HA1, &Md5Ctx);
-         CvtHex(HA1, hashstring);
-
-         DEBUGC(DBCLASS_BABBLE, "existing branch -> branch hash [%s]",
-                hashstring);
+            DEBUGC(DBCLASS_BABBLE, "existing branch -> branch hash [%s]",
+                   hashstring);
+         }
       }
    }
 
@@ -901,13 +905,15 @@ int  sip_calculate_branch_id (sip_ticket_t *ticket, char *id) {
 
       osip_MD5Init(&Md5Ctx);
 
-      /* topmost via */
-      osip_via_to_str(via, &tmp);
-      if (tmp) {
-         osip_MD5Update(&Md5Ctx, (unsigned char*)tmp, strlen(tmp));
-         osip_free(tmp);
+      /* topmost via  - if a topmost via does exist */
+      if (via) {
+         osip_via_to_str(via, &tmp);
+         if (tmp) {
+            osip_MD5Update(&Md5Ctx, (unsigned char*)tmp, strlen(tmp));
+            osip_free(tmp);
+         }
       }
-     
+
       /* Tag in To header */
       osip_to_get_tag(sip_msg->to, &param);
       if (param && param->gvalue) {
@@ -1593,7 +1599,15 @@ int sip_add_received_param(sip_ticket_t *ticket){
 
    DEBUGC(DBCLASS_PROXY,"adding received= param to topmost via");
    via = osip_list_get (&(ticket->sipmsg->vias), 0);
-   
+
+   if (via == NULL) {
+      /* a message can parse and pass the security checks without a Via
+       * header (the line parses as an unknown header).  Do not dereference
+       * a missing topmost Via. */
+      ERROR("sip_add_received_param: no topmost Via header");
+      return STS_FAILURE;
+   }
+
    /* set rport=xxx;received=1.2.3.4 */
    snprintf(tmp, sizeof(tmp), "%i", ntohs(ticket->from.sin_port));
    osip_via_param_add(via,osip_strdup("rport"),osip_strdup(tmp));
@@ -1622,6 +1636,11 @@ int  sip_get_received_param(sip_ticket_t *ticket,
 
    DEBUGC(DBCLASS_PROXY,"searching received= param in topmost via");
    via = osip_list_get (&(ticket->sipmsg->vias), 0);
+
+   if (via == NULL) {
+      ERROR("sip_get_received_param: no topmost Via header");
+      return STS_FAILURE;
+   }
 
    osip_via_param_get_byname (via, "received", &received);
    osip_via_param_get_byname (via, "rport",    &rport);
