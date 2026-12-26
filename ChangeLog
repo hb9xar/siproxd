@@ -1,5 +1,7 @@
 0.8.5dev
 ========
+  21-Nov-2026:  - fixed some SEGV and an info-leak in case of missing
+                  Via header.
   02-May-2026:  - configure checks for arc4random_buf() / getrandom()
                   and uses the available function.
 
